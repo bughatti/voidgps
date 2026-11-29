@@ -1,5 +1,10 @@
 # VoidGPS Changelog
 
+## 0.8.11 — 2026-11-29
+
+- **Vendors who walk a route are the backup.** Some vendors walk around (Felika, who sells Weak Flux, walks the Valley of Strength in Orgrimmar), so their map pin was often empty. Now a vendor who stands still always comes first; a walking one is only picked when nobody on your continent who stands still sells it, and it's marked **walks around** with the area to look in.
+- **Vendor and NPC spots:** 421 NPC spots measured in game replace the older listed ones.
+
 ## 0.8.10 — 2026-11-25
 
 - **Rare popup inside dungeons:** the game hides a mob's name from addons inside dungeons, so the rare popup never showed there. It now shows the rare's name, level and a sound (no Target button inside dungeons: the game won't allow it).

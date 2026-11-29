@@ -27,6 +27,24 @@ local byItem   -- item -> entry (built once, for your faction)
 -- things fail in voidgps, some stuff doesnt work even though i know they exist"): an error part-way used
 -- to leave byItem half-built for the whole session, and every caller's pcall hid it. Each item a vendor
 -- was SEEN selling is merged on its own, so one odd item can't cut the rest short.
+-- An NPC that walks a route (ns.WALKS, NorgannonDB's waypoints): the box it covers, 0..1, or nil. Felika sells
+-- Weak Flux but walks the Valley of Strength, so her one pin was usually empty (the user, 2026-11-28, "multiple
+-- times i have had to search for this person"); vendors that stand still are preferred and walkers say so.
+local walkByName
+local function walkBox(w) return w and { x1 = w[1] / 10000, y1 = w[2] / 10000, x2 = w[3] / 10000, y2 = w[4] / 10000 } or nil end
+local function walkOf(idx) return walkBox(ns.WALKS and ns.WALKS[idx]) end
+local function walkOfName(name, map)
+    if not walkByName then
+        walkByName = {}
+        for idx, w in pairs(ns.WALKS or {}) do
+            local npc = ns.NPCS and ns.NPCS[idx]
+            if npc then walkByName[npc[1] .. "@" .. npc[3]] = w end
+        end
+    end
+    return walkBox(walkByName[(name or "") .. "@" .. tostring(map)])
+end
+G.WalkOf = walkOfName   -- (name, uiMapID) -> box or nil, for other modules' labels
+
 local function build()
     local byItem = {}
     local fac = G:FactionLetter()
@@ -52,7 +70,7 @@ local function build()
                     local c = ns.Costs and ns.Costs:Offer(npc[1], npc[3], item, info[2])
                     local cost = c and c.pay and c or nil
                     e.vendors[#e.vendors + 1] = { name = npc[1], map = npc[3], x = vx, y = vy, limited = lim,
-                        cont = cont, wx = wx, wy = wy, cost = cost, rep = c and c.rep }
+                        cont = cont, wx = wx, wy = wy, cost = cost, rep = c and c.rep, walks = walkOf(idx) }
                     if lim then e.limited = true end
                     if not cost then e.gold = true end   -- at least one vendor sells it for gold
                 end
@@ -100,7 +118,8 @@ local function build()
                     local c = ns.Costs and ns.Costs:Offer(s.name, s.map, item, e.kind)
                     local cost = c and c.pay and c or nil
                     e.vendors[#e.vendors + 1] = { name = s.name, map = s.map, x = s.x, y = s.y, cont = cont,
-                        wx = wx, wy = wy, limited = it.limited or false, verified = true, cost = cost, rep = c and c.rep }
+                        wx = wx, wy = wy, limited = it.limited or false, verified = true, cost = cost, rep = c and c.rep,
+                        walks = walkOfName(s.name, s.map) }
                     if not cost and it.buy then e.gold = true end
                 end
             end) end
@@ -146,6 +165,10 @@ local function sortVendors(e, cont, px, py)
             local ha, hb = tooHigh(a.map), tooHigh(b.map)
             if ha ~= hb then return hb end
         end
+        -- a vendor who stands still always comes before one who walks a route: the walker is only the backup, when
+        -- no static vendor sells it (the user, 2026-11-29: "select static vendors with a backup of roaming"; Felika
+        -- sells Weak Flux but walks the Valley of Strength, so her pin was usually empty)
+        if (a.walks and true or false) ~= (b.walks and true or false) then return not a.walks end
         -- a vendor you have seen selling it (verified) wins over a listed one up to 150 yards nearer
         if a.yards and b.yards then
             local da = a.yards - (a.verified and 150 or 0)
@@ -183,7 +206,15 @@ local function make(onlyKind)
     -- route to one given vendor (an entry of e.vendors)
     function R:GoVendor(v, label)
         if not (v and v.map) then return false end
-        ns.Guide:Start({ name = v.name, sub = label and ("Sells " .. label) or "Vendor", map = v.map, x = v.x, y = v.y })
+        -- a walker: say so and where its route runs (the pin is just one point of it)
+        local w = v.walks or walkOfName(v.name, v.map)
+        local sub = label and ("Sells " .. label) or "Vendor"
+        if w then
+            sub = sub .. (" · walks around %.0f-%.0f, %.0f-%.0f"):format(w.x1 * 100, w.x2 * 100, w.y1 * 100, w.y2 * 100)
+            print(("|cff00c7ffVoidGPS|r: %s walks a route (about %.0f-%.0f, %.0f-%.0f on the map), so may not be at the pin: look along the route.")
+                :format(v.name, w.x1 * 100, w.x2 * 100, w.y1 * 100, w.y2 * 100))
+        end
+        ns.Guide:Start({ name = v.name, sub = sub, map = v.map, x = v.x, y = v.y })
         return true
     end
     -- the nearest vendor that sells it for plain gold; only if none does, the nearest one at all

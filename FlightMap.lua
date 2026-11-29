@@ -238,8 +238,9 @@ function provider:RefreshAllData()
     local scale = map:GetCanvasScale() or 1
     local info = C_Map.GetMapInfo(mapID)
     local cont = info and Enum.UIMapType and info.mapType == Enum.UIMapType.Continent
-    -- small, like a quest helper's marks (the user, 2026-11-21: "flight master circles are huge"; was 17 / 13)
-    local size = (cont and 8 or 11) / scale
+    -- small, like a quest helper's marks (the user, 2026-11-21: "flight master circles are huge"; was 17 / 13), then a
+    -- little bigger again (2026-11-26: "they're still hard to see ... make all the flight paths ... a little bit bigger")
+    local size = (cont and 11 or 15) / scale
     for _, n in ipairs(ns.FlightDots(mapID)) do
         local d = dot()
         d.node = n
