@@ -1,5 +1,10 @@
 # VoidGPS Changelog
 
+## 0.8.12 — 2026-11-29
+
+- **VoidHub window, Start page:** the weather where you are, next to your zone, with an animated sky behind your name: rain, snow, a sandstorm, the sun by day, or the moon and stars on a clear night.
+- **VoidHub window:** new pictures for VoidHonor (the battleground box with its capture timers) and VoidChat (the Trade board) on the pages of Void addons you don't have yet.
+
 ## 0.8.11 — 2026-11-29
 
 - **Vendors who walk a route are the backup.** Some vendors walk around (Felika, who sells Weak Flux, walks the Valley of Strength in Orgrimmar), so their map pin was often empty. Now a vendor who stands still always comes first; a walking one is only picked when nobody on your continent who stands still sells it, and it's marked **walks around** with the area to look in.
