@@ -1,5 +1,9 @@
 # VoidGPS Changelog
 
+## 0.8.16 — 2026-12-06
+
+- **Errands at a vendor:** the "Buy my errands here" button could miss the vendor window as it opened and not show up; it now checks again a moment later.
+
 ## 0.8.15 — 2026-12-05
 
 - **VoidHub window, calendar pages (with VoidCalendar):** with "My time" on, events sit on their date in your time (a 12 AM raid showed a day late). The month view's "+N more" no longer hides under the third event. The Start page's next event shows its time, skips events that already started, and says "Running now" for holidays under way.

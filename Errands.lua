@@ -370,7 +370,9 @@ ev:SetScript("OnEvent", function(_, e)
         if merchantBtn then merchantBtn:Hide() end
         return
     end
-    if e == "MERCHANT_SHOW" or e == "MERCHANT_UPDATE" then E:Merchant() return end
+    -- MERCHANT_SHOW can come before Blizzard shows MerchantFrame: look again next frame (VoidProf poisons, 12-05)
+    if e == "MERCHANT_SHOW" then E:Merchant(); C_Timer.After(0, function() E:Merchant() end) return end
+    if e == "MERCHANT_UPDATE" then E:Merchant() return end
     if e == "PLAYER_LOGIN" then hidden = false end
     E:Refresh(false)
 end)
