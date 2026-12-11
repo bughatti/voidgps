@@ -1,5 +1,11 @@
 # VoidGPS Changelog
 
+## 0.8.17 — 2026-12-10
+
+- **The way to the raids (WoW Forever):** type a raid's name in the search, or a short form like "ony", "onyxia", "hyjal" or "barrow", or just "raid" for all of them. **Onyxia's Lair** takes you to its entrance in Dustwallow Marsh, by flight path and on foot like any other route, from any continent.
+- **Hyjal Summit and Barrow Deeps** are listed too. Their entrances aren't in any game data we have yet, so for now they say "entrance not known yet" instead of sending you to a guessed spot. As soon as the game shows the entrance, or VoidMap learns it from players walking in, the same search takes you there.
+- Search results no longer name the zone twice ("Dustwallow Marsh · Dustwallow Marsh").
+
 ## 0.8.16 — 2026-12-06
 
 - **Errands at a vendor:** the "Buy my errands here" button could miss the vendor window as it opened and not show up; it now checks again a moment later.

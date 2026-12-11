@@ -10,6 +10,7 @@
 - **An NPC or a rare by name**: "Wulan", "Trigore"
 - **A service**, nearest first: "cooking trainer", "bank", "innkeeper", "flight", "mailbox", "anvil"
 - **A zone or city**: "Desolace", "Orgrimmar"
+- **A raid** (WoW Forever): "ony", "onyxia", "hyjal", "barrow" or "raid": the way to the raid's entrance (Hyjal Summit and Barrow Deeps say so while their entrance isn't known yet)
 - **Coordinates**: "26 69" on the map you're on, or "Desolace 26 69"
 - **A party member**: a live route to them. **A friend**: their zone
 - **A herb or ore**: "briarthorn", "tin vein", "herb", "ore": a route to the nearest spot it can spawn

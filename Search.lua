@@ -5,6 +5,7 @@
 --   "cooking trainer", "bank"  a service: the nearest ones first
 --   "flight", "mailbox"        flight masters, mailboxes, anvils, forges
 --   "desolace", "orgrimmar"    a zone or city
+--   "ony", "hyjal", "raid"     a raid's entrance (WoW Forever)
 --   "26 69", "desolace 26 69"  coordinates (on the map you're on / that zone)
 --   a party member's name      live route to them
 --   a friend's name            their zone (the game tells addons no more)
@@ -57,6 +58,34 @@ local ITEM_ALIAS = {
 local index
 local goods   -- vendor items your faction can buy: { item, name, lname } (Recipes.lua's Goods)
 local quests  -- quest names (VoidQuest's data): searched from 3 letters on, so short queries stay fast
+local zoneMaps = {}   -- Azeroth's zone maps (buildIndex): where the game's raid entrance pins are read
+
+----------------------------------------------------------------------
+-- Raids (WoW Forever): the way to a raid's entrance (the portal). The ones open on WoW Forever since
+-- 2026-12-09; Molten Core isn't open yet (its line is ready below: take the "--" off when it opens).
+-- Where an entrance is, first found wins:
+--   1. the game's own entrance pins (C_EncounterJournal.GetDungeonEntrancesForMap on the zone maps)
+--   2. at = shipped spots { uiMap, x, y }: VoidDB's instance list (credits: NOTICE.txt), the same data as
+--      VoidMap's dungeon entrances (tools/cmd/vdungeon-entrances)
+--   3. VoidMap's dungeon guide (VoidDungeon:EntranceOf, by the names in guide): entrances it learned from
+--      players walking in
+-- None of them: the raid is still listed and says its entrance isn't known yet (never a made-up spot).
+-- also = other things people type (lower case).
+----------------------------------------------------------------------
+local FOREVER = (select(4, GetBuildInfo()) or 0) < 100000
+local RAIDS = {
+    -- Dustwallow Marsh 52.6, 76.8 (VoidDB instances["onyxias-lair"].entrance = { area 15, 52.6, 76.8 })
+    { name = "Onyxia's Lair", also = { "ony", "onyxia", "onyxias lair", "onyxia lair" }, guide = { "Onyxia's Lair" },
+      at = { { 1445, 0.5260, 0.7680 } } },
+    -- no entrance in any data we have (VoidDB lists "Mount Hyjal" / "Barrow Deeps" with no spot; the game tables
+    -- we have are from before they opened): the game's pins or VoidMap's walk-ins only
+    { name = "Hyjal Summit", also = { "hyjal", "hyjal raid" }, guide = { "Hyjal Summit", "Mount Hyjal" } },
+    { name = "Barrow Deeps", also = { "barrow", "the barrow deeps", "barrow raid" }, guide = { "Barrow Deeps" } },
+    -- not open yet (VoidDB: Searing Gorge and Burning Steppes):
+    -- { name = "Molten Core", also = { "mc", "the molten core" }, guide = { "The Molten Core" },
+    --   at = { { 1427, 0.3480, 0.8530 }, { 1428, 0.2940, 0.3830 } } },
+}
+S.RAIDS = RAIDS   -- (tools/cmd/vgps-search-test)
 
 local function buildIndex()
     index = {}
@@ -216,11 +245,23 @@ local function buildIndex()
             lname = a[1]:lower(), lsub = "place" }
       end
     end
+    -- raids (WoW Forever): their entrance is worked out when you search (raidTarget), not here
+    if FOREVER then
+        for _, r in ipairs(RAIDS) do
+            -- "raid" / "raids" list them all, above the Raider NPCs
+            local also = { "raid", "raids" }
+            for _, a in ipairs(r.also or {}) do also[#also + 1] = a end
+            index[#index + 1] = { kind = "raid", name = r.name, raid = r, also = also, sub = "Raid",
+                lname = r.name:lower(), lsub = "raid" }
+        end
+    end
     local seen = {}
+    zoneMaps = {}
     for _, root in ipairs({ 946, 947 }) do
         for _, z in ipairs(C_Map.GetMapChildrenInfo(root, Enum.UIMapType.Zone, true) or {}) do
             if not seen[z.mapID] then
                 seen[z.mapID] = true
+                zoneMaps[#zoneMaps + 1] = z.mapID
                 local parent = C_Map.GetMapInfo(z.parentMapID)
                 index[#index + 1] = { kind = "zone", name = z.name, sub = "Zone" .. (parent and (" · " .. parent.name) or ""),
                     map = z.mapID, x = 0.5, y = 0.5, lname = z.name:lower(), lsub = "zone" }
@@ -451,6 +492,78 @@ local function questNote(name)
 end
 S.QuestTarget, S.QuestNote = questTarget, questNote   -- (tools/cmd/vgps-quest-test)
 
+----------------------------------------------------------------------
+-- Raids: where a raid's entrance is (see RAIDS at the top)
+----------------------------------------------------------------------
+local function norm(s) return ((s or ""):lower():gsub("^the ", ""):gsub("[^%w]", "")) end
+
+-- the game's own entrance pins on every zone map, by name: { [norm name] = { {uiMap, x, y}, ... } }. Read on a
+-- raid search, then kept: for good once every raid has one, else read again at most once a minute (a pin may
+-- only show once you've been there: Sol review 12-10), never on every keystroke
+local doors, doorsAt, doorsAll
+local DOORS_AGAIN = 60
+local function gameDoors()
+    local now = GetTime and GetTime() or 0
+    if doors and (doorsAll or now - doorsAt < DOORS_AGAIN) then return doors end
+    doors, doorsAt = {}, now
+    local get = C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap
+    if type(get) ~= "function" then return doors end
+    for _, m in ipairs(zoneMaps) do
+        local ok, list = pcall(get, m)
+        for _, e in ipairs(ok and type(list) == "table" and list or {}) do
+            local n, pos = e.name, e.position
+            if type(n) == "string" and not (issecretvalue and issecretvalue(n)) and pos and pos.GetXY then
+                local x, y = pos:GetXY()
+                if type(x) == "number" and type(y) == "number" and not (issecretvalue and (issecretvalue(x) or issecretvalue(y)))
+                   and x > 0 and x < 1 and y > 0 and y < 1 then
+                    local k = norm(n)
+                    doors[k] = doors[k] or {}
+                    table.insert(doors[k], { m, x, y })
+                end
+            end
+        end
+    end
+    doorsAll = true
+    for _, r in ipairs(RAIDS) do
+        local found = doors[norm(r.name)]
+        for _, n in ipairs(r.guide or {}) do found = found or doors[norm(n)] end
+        if not found then doorsAll = false end
+    end
+    return doors
+end
+
+-- a raid's entrance spots and where they came from ("game" / "data" / "learned"), or nil
+local function raidDoors(r)
+    local d = gameDoors()
+    local got = d[norm(r.name)]
+    for _, n in ipairs(r.guide or {}) do got = got or d[norm(n)] end
+    if got then return got, "game" end
+    if r.at then return r.at, "data" end
+    local vd = rawget(_G, "VoidDungeon")
+    if vd and vd.EntranceOf then
+        for _, n in ipairs(r.guide or {}) do
+            local at = safeCall(vd.EntranceOf, vd, n)
+            if type(at) == "table" and type(at[1]) == "table" and at[1][1] then return at, "learned" end
+        end
+    end
+end
+
+-- { map, x, y, sub } for the nearest entrance, or { sub } when no entrance is known
+local function raidTarget(r)
+    local at, how = raidDoors(r)
+    if not at then return { sub = "Raid · entrance not known yet" } end
+    local cont, px, py = Geo.Player()
+    local best, bestD
+    for _, e in ipairs(at) do
+        local c, wx, wy = Geo.ToWorld(e[1], e[2], e[3])
+        local d = (c and cont and c == cont and px and wx) and Geo.Dist(px, py, wx, wy) or (c and 1e7 or 2e7)
+        if not bestD or d < bestD then best, bestD = e, d end
+    end
+    return { map = best[1], x = best[2], y = best[3], how = how,
+             sub = "Raid entrance · " .. Geo.MapName(best[1]) .. (how == "learned" and " (where players walked in)" or "") }
+end
+S.RaidTarget = raidTarget   -- (tools/cmd/vgps-search-test)
+
 local function zoneByName(q)
     if not index then buildIndex() end
     local best
@@ -594,6 +707,15 @@ function S:Find(q)
             -- the place before mobs named after it; a place your words start ("ravenholdt") even before an NPC of
             -- exactly that name (Hillsbrad's "Ravenholdt" came first; you wanted the manor and its people)
             if sc > 0 and e.kind == "place" then sc = sc + (sc >= 800 and 201 or 1) end
+            -- a raid: also by what people call it ("ony", "onyxias lair"), and above the zone / mobs named
+            -- after it ("hyjal": Hyjal Summit before the Mount Hyjal zone and its Hyjal Stags)
+            if e.kind == "raid" then
+                for _, a in ipairs(e.also) do
+                    local s2 = (a == q and 1000) or (a:find(q, 1, true) == 1 and 800) or 0
+                    if s2 > sc then sc = s2 end
+                end
+                if sc > 0 then sc = sc + (sc >= 800 and 201 or 1) end
+            end
             if sc > 0 then hits[#hits + 1] = { e = e, s = sc } end
         end
         -- a place found by name brings its people, right under it ("ravenholdt" -> Ravenholdt Manor, then Fahrad,
@@ -679,6 +801,13 @@ function S:Find(q)
         elseif e.kind == "node" then
             local _, _, _, _, yd = ns.Nodes:Nearest({ e.name })
             hits[i].d = yd or 1e7
+        elseif e.kind == "raid" then
+            -- its nearest entrance, worked out now (VoidMap may have learned one since)
+            local t = raidTarget(e.raid)
+            hits[i].t = t
+            local c, x, y
+            if t.map then c, x, y = Geo.ToWorld(t.map, t.x, t.y) end
+            hits[i].d = (c and c == cont and px and x) and Geo.Dist(px, py, x, y) or (c and 1e7 or 2e7)
         else
             local c, x, y = Geo.ToWorld(e.map, e.x, e.y)
             hits[i].d = (c and c == cont) and Geo.Dist(px, py, x, y) or (c and 1e7 or 2e7)
@@ -725,6 +854,9 @@ function S:Find(q)
                 qd = (c and c == cont and px) and Geo.Dist(px, py, wx, wy) or nil
             end
             h = { e = h.e, s = h.s, d = qd }
+        elseif e.kind == "raid" then
+            local t = h.t or raidTarget(e.raid)
+            e = { kind = "raid", name = e.name, sub = t.sub, map = t.map, x = t.x, y = t.y, npc = false }
         elseif e.kind == "npc" or e.kind == "rare" or e.kind == "obj" then
             -- a quest's creature or object: say which quest (worked out per search: you may take it later)
             local note = questNote(e.name)
@@ -770,6 +902,10 @@ local function go(r)
         ns.Guide:Start({ name = t.name or r.name, sub = r.name .. " · " .. (t.step or "quest"), map = t.map, x = t.x, y = t.y, npc = t.npc,
                          stepOf = t.stepOf, qname = r.name })
         if WorldMapFrame and WorldMapFrame:IsShown() then WorldMapFrame:SetMapID(t.map) end
+        return
+    end
+    if r.kind == "raid" and not r.map then
+        G:Print(r.name .. ": the entrance isn't known yet, so there's no route to it.")
         return
     end
     if r.kind == "reward" and r.giver then
@@ -900,7 +1036,10 @@ local function makeWidget(parent, width, listParent)
                 local where = e.map and Geo.MapName(e.map) or nil
                 local bits = {}
                 if e.sub and e.sub ~= "" then bits[#bits + 1] = e.sub end
-                if where and e.kind ~= "zone" and e.kind ~= "coords" then bits[#bits + 1] = where end
+                -- not twice: raid and quest lines name the zone already ("Dustwallow Marsh · Dustwallow Marsh", live 12-10)
+                if where and e.kind ~= "zone" and e.kind ~= "coords" and not (e.sub and e.sub:find(where, 1, true)) then
+                    bits[#bits + 1] = where
+                end
                 if e.dist then bits[#bits + 1] = Geo.Yards(e.dist) .. " yd" end
                 r.name:SetText(e.kind == "rare" and ("|cffff6060" .. e.name .. "|r") or e.name)
                 r.sub:SetText(table.concat(bits, " · "))
