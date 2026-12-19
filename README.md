@@ -17,9 +17,19 @@
 - **Something a vendor sells** (WoW Forever): "mining pick" (or "pick axe"), "fishing pole", "flint and tinder", "simple wood": the nearest vendor of your faction that sells it for gold, and the way there. Vendors in zones well above your level come last. A vendor who walks a route (Felika in Orgrimmar walks the Valley of Strength) comes after every vendor on your continent who stands still, and is marked **walks around** with the area to look in
 - **A quest reward** (WoW Forever): "sword of omen" finds the quest that gives it, the level it needs and its quest giver, and takes you to the giver. Only your faction's quests; a vendor selling the same item comes first
 - **A quest by name** (WoW Forever, with **VoidQuest**): "screecher spirits" takes you where that quest needs you now: to its **giver** if you haven't taken it, to the nearest thing it still needs if it's in your log, to the **turn-in** once it's done, and says so if you've already done it. Quests that share a name list every part ("part 2 of 2"). For a quest where you first do something at an object (the Ruined Lifeboat before Negolash), it takes you to the object first, then to the boss once you've used it. A mob or object a quest needs says which quest it's for, and who to take it from first
+- **What a dungeon or raid boss drops** (WoW Forever, with **VoidMap**): "ravager" finds Herod in Scarlet Monastery: Armory and how often he drops it
+- **Bags by size** (WoW Forever): "18 slot bag" or "16+ slot": the quests that give one, the bosses that drop one and the vendors that sell one
 - Your **recent places** when the box is empty. Up / Down / Enter / Esc work
 
 **The search box stays on screen** (WoW Forever; on retail turn it on with `/gps dock`): drag it by its "VoidGPS" label to where you like. Its **x** hides it (bring it back with `/gps dock` or the Void hub's quick box); then `/gps`, the **Void hub icon** or a key (Key Bindings > AddOns > VoidGPS) opens it when you need it. It also sits in **VoidMap's** toolbar on the world map.
+
+### Look before you go
+Click a result and a card tells you about it first. Nothing starts until you press **Route**.
+- **An item:** its full tooltip and every place it comes from: vendors (with the price, tokens or reputation), quests (can you take it, what's in the way), bosses and mobs with their drop chance. Each place has its own **Route** button
+- **A quest:** what it asks for, what it gives, what you have to do first, and where to pick it up, do it and turn it in
+- **An NPC:** what they sell and the quests they start
+- How you'd get there, and about how long it takes
+- **Right-click** a result to skip the card and go. Mailboxes, coordinates, friends and recent places go at once
 
 ### The way there
 - **A line on the world map and the minimap**: cyan along walked paths, orange dashed where no one has walked yet (a straight line), white dashed for a flight, purple for a boat or zeppelin

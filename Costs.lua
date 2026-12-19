@@ -60,8 +60,13 @@ function C:Offer(vendor, map, item, kind)
         if not (rec.favor or rec.other or rec.rep) then return nil end
         -- pay = bought with something other than gold; a reputation alone still takes gold
         -- (Astra, 2026-11-07: rep-only offers fell out of the gold lists)
+        -- note = the same in words: "15 Deadwood Tribal Beads, Honored with Barkskin Burrow"
+        local t = {}
+        if rec.favor then t[#t + 1] = (type(rec.favor) == "number" and (rec.favor .. " ") or "") .. "Merchant's Favor" end
+        if rec.other then t[#t + 1] = rec.other end
+        if rec.rep then t[#t + 1] = rec.rep .. (rec.repFaction and (" with " .. rec.repFaction) or "") end
         return { favor = rec.favor, rep = rec.rep, other = rec.other, seen = true,
-                 pay = (rec.favor or rec.other) and true or false }
+                 pay = (rec.favor or rec.other) and true or false, note = table.concat(t, ", ") }
     end
     if kind == "r" and C.ACA[vendor] == map then return { favor = true, seen = false, pay = true } end
     return nil

@@ -70,7 +70,7 @@ local function build()
                     local c = ns.Costs and ns.Costs:Offer(npc[1], npc[3], item, info[2])
                     local cost = c and c.pay and c or nil
                     e.vendors[#e.vendors + 1] = { name = npc[1], map = npc[3], x = vx, y = vy, limited = lim,
-                        cont = cont, wx = wx, wy = wy, cost = cost, rep = c and c.rep, walks = walkOf(idx) }
+                        cont = cont, wx = wx, wy = wy, cost = cost, rep = c and c.rep, note = c and c.note, walks = walkOf(idx) }
                     if lim then e.limited = true end
                     if not cost then e.gold = true end   -- at least one vendor sells it for gold
                 end
@@ -118,7 +118,7 @@ local function build()
                     local c = ns.Costs and ns.Costs:Offer(s.name, s.map, item, e.kind)
                     local cost = c and c.pay and c or nil
                     e.vendors[#e.vendors + 1] = { name = s.name, map = s.map, x = s.x, y = s.y, cont = cont,
-                        wx = wx, wy = wy, limited = it.limited or false, verified = true, cost = cost, rep = c and c.rep,
+                        wx = wx, wy = wy, limited = it.limited or false, verified = true, cost = cost, rep = c and c.rep, note = c and c.note,
                         walks = walkOfName(s.name, s.map) }
                     if not cost and it.buy then e.gold = true end
                 end
@@ -156,6 +156,11 @@ local function tooHigh(map)
 end
 
 local function sortVendors(e, cont, px, py)
+    -- learned from a shop before the game had the item's name: ask again ("item 262801" = Barkskin Satchel)
+    if e.name == "item " .. e.item then
+        e.name = C_Item.GetItemNameByID(e.item) or e.name
+        if e.name == "item " .. e.item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(e.item) end
+    end
     for _, v in ipairs(e.vendors) do
         v.yards = (cont and v.cont == cont) and Geo.Dist(px, py, v.wx, v.wy) or nil
     end

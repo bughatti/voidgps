@@ -5,10 +5,12 @@
 --   "cooking trainer", "bank"  a service: the nearest ones first
 --   "flight", "mailbox"        flight masters, mailboxes, anvils, forges
 --   "desolace", "orgrimmar"    a zone or city
+--   "18 slot bag", "14+ slot"  bags by size: quests that give one, vendors that sell one
 --   "ony", "hyjal", "raid"     a raid's entrance (WoW Forever)
 --   "26 69", "desolace 26 69"  coordinates (on the map you're on / that zone)
 --   a party member's name      live route to them
 --   a friend's name            their zone (the game tells addons no more)
+-- A click opens a card: what it is, where it comes from, and a Route button (S:ShowCard). Right-click = go at once.
 -- Empty box: your recent places. Up / Down / Enter / Esc work.
 --
 -- The box sits in VoidMap's toolbar when VoidMap is installed; otherwise (or
@@ -108,6 +110,16 @@ local function buildIndex()
             }
         end
     end
+    -- vendors you've opened that the list doesn't have (Costs.lua: Dala Fairmaw's bag was found, she wasn't)
+    local known = {}
+    for _, n in ipairs(ns.NPCS or {}) do known[n[1]] = true end
+    for _, s in pairs(VoidGPSDB and VoidGPSDB.stock or {}) do
+        if type(s) == "table" and s.name and s.map and s.x and s.y and not known[s.name] and (fac == "" or not s.fac or s.fac == fac) then
+            known[s.name] = true
+            index[#index + 1] = { kind = "npc", name = s.name, sub = "Vendor", map = s.map, x = s.x, y = s.y, npc = true,
+                lname = s.name:lower(), lsub = "vendor" }
+        end
+    end
     for _, o in ipairs(ns.OBJECTS or {}) do
         index[#index + 1] = { kind = "obj", name = o[1], sub = "", map = o[2], x = o[3] / 10000, y = o[4] / 10000,
             lname = o[1]:lower(), lsub = o[1]:lower() }
@@ -127,6 +139,23 @@ local function buildIndex()
                 .. (r[11] == 1 and " · pick one" or "") .. " · from " .. r[7]
             index[#index + 1] = { kind = "reward", name = r[1], sub = sub, map = r[8], x = r[9] / 10000, y = r[10] / 10000,
                 npc = true, item = r[2], giver = r[7], quest = r[3], lname = r[1]:lower(), lsub = "quest reward" }
+        end
+    end
+    -- what dungeon and raid bosses drop (VoidMap's dungeon guide): greens and better, and recipes. The user, 2026-12-19:
+    -- someone names a sword you've never heard of: look it up, see who drops it
+    local vd = rawget(_G, "VoidDungeon")
+    if vd and vd.DropIndex and vd.LootInfo then
+        local got, drops = pcall(vd.DropIndex, vd)
+        for item, list in pairs(got and type(drops) == "table" and drops or {}) do
+            local ok, name, q = pcall(vd.LootInfo, vd, item)
+            if ok and type(name) == "string" and #list > 0 and ((q or 0) >= 2 or select(6, C_Item.GetItemInfoInstant(item)) == 9) then
+                local best = list[1]
+                for _, b in ipairs(list) do if (b.pct or 0) > (best.pct or 0) then best = b end end
+                local at = best.at and best.at[1]
+                index[#index + 1] = { kind = "drop", name = name, item = item, map = at and at[1], x = at and at[2], y = at and at[3],
+                    sub = "Drops from " .. best.boss .. " · " .. best.dungeon .. (#list > 1 and (" (+%d more)"):format(#list - 1) or ""),
+                    lname = name:lower(), lsub = "boss drop" }
+            end
         end
     end
     -- quests by name (WoW Forever, with VoidQuest's data). Where it sends you depends on where you are
@@ -392,6 +421,30 @@ local function firstStep(vq, qid)
                    .. " · " .. Geo.MapName(best.map) }
 end
 
+-- where the game itself points for a quest in your log (its map blob), when our data has no spot: { map, x, y } or nil
+local function gameSpot(qid)
+    local function good(m, x, y)
+        if type(m) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return nil end
+        if issecretvalue and (issecretvalue(m) or issecretvalue(x) or issecretvalue(y)) then return nil end
+        return x > 0 and x < 1 and y > 0 and y < 1 and { map = m, x = x, y = y } or nil
+    end
+    if not C_QuestLog then return nil end
+    if C_QuestLog.GetNextWaypoint then
+        local ok, m, x, y = pcall(C_QuestLog.GetNextWaypoint, qid)
+        local s = ok and good(m, x, y)
+        if s then return s end
+    end
+    if not C_QuestLog.GetQuestsOnMap then return nil end
+    local St = (rawget(_G, "VoidQuest") or {}).Starts
+    local at, to = St and safeCall(St.Get, St, qid), St and safeCall(St.TurninSpot, St, qid)
+    for _, m in pairs({ safeCall(C_Map.GetBestMapForUnit, "player") or false, at and at.m or false, to and to.m or false }) do
+        for _, q in ipairs(m and safeCall(C_QuestLog.GetQuestsOnMap, m) or {}) do
+            local s = q.questID == qid and good(m, q.x, q.y)
+            if s then return s end
+        end
+    end
+end
+
 -- { step, name, sub, map, x, y, npc } or { step = "done" } or nil (VoidQuest not loaded / no data)
 local function questTarget(qid)
     local vq = rawget(_G, "VoidQuest")
@@ -432,6 +485,11 @@ local function questTarget(qid)
                 end
                 return { step = "inside " .. dn, name = dn .. " entrance", map = best[1], x = best[2], y = best[3], npc = false,
                          sub = "Quest · in your log · inside " .. dn .. " · the entrance, " .. Geo.MapName(best[1]) }
+            end
+            local g = gameSpot(qid)
+            if g then
+                return { step = "objective", name = "quest area", map = g.map, x = g.x, y = g.y,
+                         sub = "Quest · in your log · " .. Geo.MapName(g.map) }
             end
         end
     end
@@ -697,13 +755,42 @@ function S:Find(q)
     local iq = ITEM_ALIAS[q]
     local hits, ih
     local qs = " " .. q
+    -- a bag size: the bags that fit, and nothing else (no name says "18 slot"). Biggest first
+    local size, plus, rest
+    if ns.ItemFind then size, plus, rest = ns.ItemFind.Size(q) end
+    local function bagScore(item, lname)
+        local s = item and ns.ItemFind.Slots(item)
+        if not s or (plus and s < size) or (not plus and s ~= size) then return 0 end
+        local class, sub = select(6, C_Item.GetItemInfoInstant(item))
+        local ammo = class == 11                       -- quivers and ammo pouches
+        local quiver = ammo and sub == 2
+        for w in rest:gmatch("%S+") do
+            if w == "bag" or w == "bags" then
+                if ammo then return 0 end
+            elseif not (quiver and (w == "quiver" or w == "quivers")) and not lname:find(w, 1, true) then
+                return 0
+            end
+        end
+        return 700 + s
+    end
     local function collect()
         hits, ih = {}, {}
+        if size then
+            for _, e in ipairs(index) do
+                local sc = (e.kind == "reward" or e.kind == "drop") and bagScore(e.item, e.lname) or 0
+                if sc > 0 then hits[#hits + 1] = { e = e, s = sc } end
+            end
+            for _, g in ipairs(goods or {}) do
+                local sc = bagScore(g.item, g.lname)
+                if sc > 0 then ih[#ih + 1] = { g = g, s = sc } end
+            end
+            return
+        end
         for _, e in ipairs(index) do
             local sc = score(e, q, syn, qs)
             -- a quest reward ranks under a vendor selling the same item (the shop next to you, not a
             -- quest across the world: "mining pick" is also a Stepping Stones reward)
-            if sc > 0 and e.kind == "reward" then sc = sc - 2 end
+            if sc > 0 and e.kind == "reward" then sc = sc - 2 elseif sc > 0 and e.kind == "drop" then sc = sc - 3 end
             -- the place before mobs named after it; a place your words start ("ravenholdt") even before an NPC of
             -- exactly that name (Hillsbrad's "Ravenholdt" came first; you wanted the manor and its people)
             if sc > 0 and e.kind == "place" then sc = sc + (sc >= 800 and 201 or 1) end
@@ -770,8 +857,8 @@ function S:Find(q)
         for _, x in ipairs(e and e.vendors or {}) do if not x.cost then v = x; break end end
         v = v or (e and e.vendors[1])
         if v then
-            hits[#hits + 1] = { s = ih[i].s, d = v.yards or 1e7, e = { kind = "item", name = e.name,
-                sub = "Sold by " .. v.name, map = v.map, x = v.x, y = v.y, npc = true, vendor = v } }
+            hits[#hits + 1] = { s = ih[i].s, d = v.yards or 1e7, e = { kind = "item", name = e.name, item = ih[i].g.item,
+                sub = "Sold by " .. v.name .. (v.note and (" · " .. v.note) or ""), map = v.map, x = v.x, y = v.y, npc = true, vendor = v } }
         end
     end
     -- distance for ranking: the nearest of a kind first (a service), exact names first
@@ -809,7 +896,8 @@ function S:Find(q)
             if t.map then c, x, y = Geo.ToWorld(t.map, t.x, t.y) end
             hits[i].d = (c and c == cont and px and x) and Geo.Dist(px, py, x, y) or (c and 1e7 or 2e7)
         else
-            local c, x, y = Geo.ToWorld(e.map, e.x, e.y)
+            local c, x, y
+            if e.map then c, x, y = Geo.ToWorld(e.map, e.x, e.y) end
             hits[i].d = (c and c == cont) and Geo.Dist(px, py, x, y) or (c and 1e7 or 2e7)
         end
     end
@@ -839,6 +927,7 @@ function S:Find(q)
         return (ae.name or "") < (be.name or "")   -- a full tie: by name, so the list never shuffles
     end)
     local seen = {}
+    local shownItem = {}     -- one line per item: its card lists every place it comes from
     for _, h in ipairs(hits) do
         if #out >= MAX then break end
         local e = h.e
@@ -869,10 +958,12 @@ function S:Find(q)
         end
         -- (a quest by its ID: two parts of one name with no spot each are still two results)
         local k = (e.qid and ("q" .. e.qid .. "|") or "") .. e.name .. "|" .. (e.map or 0) .. "|" .. math.floor((e.x or 0) * 100) .. "|" .. math.floor((e.y or 0) * 100)
-        if not seen[k] then
+        if not seen[k] and not (e.item and shownItem[e.item]) then
             seen[k] = true
+            if e.item then shownItem[e.item] = true end
             out[#out + 1] = { name = e.name, sub = e.sub, map = e.map, x = e.x, y = e.y, kind = e.kind, npc = e.npc,
                 vendor = e.vendor, giver = e.giver, quest = e.quest, qid = e.qid, target = e.target,
+                item = e.item, people = e.people,
                 dist = h.d and h.d < 1e7 and h.d or nil }
         end
     end
@@ -906,6 +997,16 @@ local function go(r)
     end
     if r.kind == "raid" and not r.map then
         G:Print(r.name .. ": the entrance isn't known yet, so there's no route to it.")
+        return
+    end
+    if r.kind == "drop" then
+        local a = S:About(r)
+        for pass = 1, 2 do     -- the boss the result names first, any other source only when his door isn't known
+            for _, s in ipairs(a and a.spots or {}) do
+                if s.go and (pass == 2 or s.boss) then s.go(); return end
+            end
+        end
+        G:Print(r.name .. ": the dungeon's entrance isn't known yet.")
         return
     end
     if r.kind == "reward" and r.giver then
@@ -1017,7 +1118,8 @@ local function makeWidget(parent, width, listParent)
         r.sub:SetWordWrap(false)
         r.sub:SetTextColor(0.6, 0.6, 0.66)
         r:SetScript("OnEnter", function() w.sel = i; w:Paint() end)
-        r:SetScript("OnClick", function() w:Choose(i, true) end)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        r:SetScript("OnClick", function(_, b) w:Choose(i, true, b == "RightButton") end)
         w.rows[i] = r
         return r
     end
@@ -1053,7 +1155,7 @@ local function makeWidget(parent, width, listParent)
         self:Paint()
     end
 
-    function w:Choose(i, fromClick)
+    function w:Choose(i, fromClick, now)
         -- a row clicked while a search is still waiting belongs to the old text: show the new list
         -- instead of routing somewhere you didn't mean (Sol review)
         if fromClick and self.dirty then
@@ -1064,7 +1166,7 @@ local function makeWidget(parent, width, listParent)
         local e = self.results[i]
         eb:ClearFocus()
         list:Hide()
-        go(e)
+        S:Pick(e, now)
         if self.onChosen then self.onChosen() end
     end
 
@@ -1079,6 +1181,7 @@ local function makeWidget(parent, width, listParent)
         local text = self:GetText()
         hint:SetShown(text == "")
         if text == "" then w.dirty = nil; w:Update() return end   -- recent places: instant
+        if VoidGPSCard and VoidGPSCard:IsShown() then VoidGPSCard:Hide() end   -- a new search: the old card was over its list
         w.dirty = true
         pendingTok = pendingTok + 1
         local tok = pendingTok
@@ -1270,6 +1373,556 @@ stepEv:SetScript("OnEvent", function(_, _, questID)
     end
 end)
 
+----------------------------------------------------------------------
+-- The card (the user, 2026-12-19: "instead of it immediately starting a route, maybe i search something, i click on it,
+-- it pops up a box about the relevant information, and in that box i can click then a button that says route to").
+-- What it is, where it comes from, what stands in the way, and a Route button per place. Plain places (a mailbox,
+-- coordinates, a friend, a recent one) still go at once; so does a right-click on any result.
+--   S:About(result) -> { name, kind, item, text = { { words, r, g, b, right } }, head, spots = { { name, sub, go, map, x, y, more } } }
+----------------------------------------------------------------------
+do
+local FAST = { coords = true, unit = true, friend = true, obj = true }
+local SPOTS, LINES = 8, 18      -- itemSpots: at most 2 vendors, 2 quests, 3 bosses, 1 mob
+
+local function VQ() return rawget(_G, "VoidQuest") end
+local function VD() local d = rawget(_G, "VoidDungeon"); return d and d.DropsOf and d or nil end
+local function plain(v) if issecretvalue and issecretvalue(v) then return nil end return v end
+
+local function start(t)
+    ns.Guide:Start(t)
+    if WorldMapFrame and WorldMapFrame:IsShown() and t.map then WorldMapFrame:SetMapID(t.map) end
+end
+
+local function coin(c)
+    if not c or c <= 0 then return nil end
+    local f = (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString) or _G.GetCoinTextureString
+    if f then return f(c) end
+    local g, s = math.floor(c / 10000), math.floor(c / 100) % 100
+    return (g > 0 and (g .. "g ") or "") .. (s > 0 and (s .. "s ") or "") .. (c % 100 > 0 and (c % 100 .. "c") or "")
+end
+
+-- the nearest of { {map, x, y}, ... }
+local function nearestOf(at)
+    local cont, px, py = Geo.Player()
+    local best, bestD
+    for _, e in ipairs(at or {}) do
+        local c, wx, wy = Geo.ToWorld(e[1], e[2], e[3])
+        local d = (c and c == cont and px and wx) and Geo.Dist(px, py, wx, wy) or (c and 1e7 or 2e7)
+        if not bestD or d < bestD then best, bestD = e, d end
+    end
+    return best
+end
+
+-- where you are with a quest, in words: text, r, g, b
+local function questState(qid)
+    local vq = VQ()
+    if not (vq and qid) then return nil end
+    if safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, qid) then return "You've done this quest", 0.6, 0.6, 0.6 end
+    if safeCall(C_QuestLog and C_QuestLog.GetLogIndexForQuestID, qid) then
+        if safeCall(C_QuestLog.IsComplete, qid) then return "Ready to turn in", 0.4, 1, 0.4 end
+        return "In your quest log", 1, 0.82, 0
+    end
+    if vq.Forever and vq.Forever.Rule then
+        local ok, st, why = pcall(vq.Forever.Rule, vq.Forever, qid)
+        if ok and st == "later" and why then return "Not yet: " .. why, 1, 0.5, 0.25 end
+        if ok and st == "never" and why then return "Not for you: " .. why, 1, 0.35, 0.35 end
+    end
+    local lv = vq.Forever and safeCall(vq.Forever.KnownLevel, vq.Forever, qid) or 0
+    if type(lv) == "number" and lv >= (UnitLevel("player") or 60) + 5 then return "Level " .. lv .. ": high for you", 1, 0.5, 0.25 end
+    return "You can take it now", 0.4, 1, 0.4
+end
+
+-- every place an item comes from, as far as our data goes: vendors, quests, bosses, normal mobs
+local function itemSpots(item, name)
+    local out = {}
+    local e = ns.Goods and ns.Goods:Get(item)
+    for i, v in ipairs(e and e.vendors or {}) do
+        if i > 2 then
+            out[#out].sub = out[#out].sub .. ("  (+%d more)"):format(#e.vendors - 2)
+            break
+        end
+        local price = v.note or coin(e.buy)
+        out[#out + 1] = { name = "Sold by " .. v.name, map = v.map, x = v.x, y = v.y,
+            sub = Geo.MapName(v.map) .. (price and (" · " .. price) or "") .. (v.limited and " · limited stock" or ""),
+            go = function() ns.Goods:GoVendor(v, name) end }
+    end
+    local fac = G:FactionLetter()
+    -- the quests that give it, the one you can take first (the Supply Bag has four, one per Argent Dawn standing)
+    local quests = {}
+    for i, r in ipairs(ns.QREWARDS or {}) do
+        if r[2] == item and (r[6] == "" or fac == "" or r[6] == fac) then
+            local st = questState(r[4]) or ""
+            local rank = (st:find("^In your") or st:find("^Ready")) and 0 or st:find("^You can") and 1 or st:find("^Not for") and 4
+                or st:find("^You've done") and 5 or st == "" and 2 or 3
+            quests[#quests + 1] = { r = r, rank = rank, i = i }
+        end
+    end
+    table.sort(quests, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end return a.i < b.i end)
+    for nq, q in ipairs(quests) do
+        local r = q.r
+        do
+            if nq <= 2 then
+                local st = questState(r[4])
+                local done = safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, r[4])
+                local mine = safeCall(C_QuestLog and C_QuestLog.GetLogIndexForQuestID, r[4])
+                out[#out + 1] = { name = "Quest: " .. r[3], map = r[8], x = r[9] / 10000, y = r[10] / 10000,
+                    sub = "from " .. r[7] .. ", " .. Geo.MapName(r[8]) .. (r[5] > 0 and (" · level " .. r[5] .. "+") or "")
+                        .. (r[11] == 1 and " · pick one" or "") .. (st and (" · " .. st) or ""),
+                    more = VQ() and VQ().ForeverQuests and VQ().ForeverQuests[r[4]] and { kind = "quest", qid = r[4], name = r[3] } or nil,
+                    go = not done and function()
+                        -- already in your log: what's next for it (the objective, the turn-in), not its giver again
+                        if mine and VQ() then go({ kind = "quest", qid = r[4], name = r[3] }) return end
+                        start({ name = r[7], sub = r[3] .. " · reward: " .. name, map = r[8], x = r[9] / 10000, y = r[10] / 10000, npc = true })
+                    end or nil }
+            end
+        end
+    end
+    local d = VD()
+    local drops = {}
+    for _, b in ipairs(d and safeCall(d.DropsOf, d, item) or {}) do drops[#drops + 1] = b end
+    table.sort(drops, function(a, b)
+        if (a.pct or 0) ~= (b.pct or 0) then return (a.pct or 0) > (b.pct or 0) end
+        return a.boss < b.boss
+    end)
+    for i, b in ipairs(drops) do
+        if i > 3 then
+            out[#out].sub = out[#out].sub .. ("  (+%d more bosses)"):format(#drops - 3)
+            break
+        end
+        local at = nearestOf(b.at)
+        out[#out + 1] = { name = "Drops from " .. b.boss, boss = true, map = at and at[1], x = at and at[2], y = at and at[3],
+            sub = b.dungeon .. (b.lv and (" (" .. b.lv .. ")") or "") .. ((b.pct or 0) > 0 and (" · %g%% chance"):format(b.pct) or "")
+                .. (at and "" or " · entrance not known yet"),
+            go = at and function()
+                start({ name = b.dungeon .. " entrance", sub = name .. " · from " .. b.boss, map = at[1], x = at[2], y = at[3] })
+            end or nil }
+    end
+    for i, m in ipairs(ns.DROPS and ns.DROPS[item] or {}) do
+        if i > 1 then break end
+        out[#out + 1] = { name = "Drops from " .. m[1], map = m[2], x = m[6], y = m[7],
+            sub = ("%s · level %s · %g%% chance"):format(Geo.MapName(m[2]), m[3] == m[4] and m[3] or (m[3] .. "-" .. m[4]), m[5]),
+            go = function() start({ name = m[1], sub = "drops " .. name, map = m[2], x = m[6], y = m[7], npc = true }) end }
+    end
+    return out
+end
+
+-- the item's own tooltip, line by line (its name left out); false while the game is still loading it
+local function itemText(item)
+    local data = C_TooltipInfo and safeCall(C_TooltipInfo.GetItemByID, item)
+    local lines = type(data) == "table" and data.lines
+    local first = lines and lines[1] and plain(lines[1].leftText)
+    if not first or first == RETRIEVING_ITEM_INFO then return false end
+    local out = {}
+    for i, l in ipairs(lines) do
+        local t, right = plain(l.leftText), plain(l.rightText)
+        if i > 1 and type(t) == "string" and t:gsub("%s", "") ~= "" and #out < LINES then
+            local c = l.leftColor
+            out[#out + 1] = { t, c and c.r or 1, c and c.g or 1, c and c.b or 1, type(right) == "string" and right ~= "" and right or nil }
+        end
+    end
+    return out
+end
+
+local function itemAbout(r, kind)
+    local q = C_Item.GetItemQualityByID and safeCall(C_Item.GetItemQualityByID, r.item)
+    if not q then
+        local d = VD()
+        if d and d.LootInfo then
+            local ok, _, dq = pcall(d.LootInfo, d, r.item)
+            if ok then q = dq end
+        end
+    end
+    local c = plain(q) and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    local text = itemText(r.item)
+    local a = { name = r.name, color = c, kind = kind, item = r.item, loading = text == false,
+                text = text or { { "The game is still loading this item...", 0.6, 0.6, 0.6 } },
+                head = "Where to get it", spots = itemSpots(r.item, r.name) }
+    if #a.spots == 0 then a.head = "Where it comes from isn't in our data yet." end
+    return a
+end
+
+-- what a quest asks for, from its mobs and objects: "Kill: A, B" ...
+local DOES = { { "k", "Kill" }, { "c", "Kill" }, { "d", "Get it from" }, { "r", "Get it from" }, { "o", "Find" }, { "u", "Use your item on" } }
+local function questWork(vq, qid)
+    local by, seen = {}, {}
+    for _, ref in ipairs(vq.ForeverMobs and vq.ForeverMobs[qid] or {}) do
+        local n = vq.ForeverMobNames and vq.ForeverMobNames[ref[2]]
+        for _, d in ipairs(DOES) do
+            if d[1] == ref[1] and n and not seen[d[2] .. n] then
+                seen[d[2] .. n] = true
+                by[d[2]] = by[d[2]] or {}
+                table.insert(by[d[2]], n)
+            end
+        end
+    end
+    local out, did = {}, {}
+    for _, d in ipairs(DOES) do
+        local l = by[d[2]]
+        if l and not did[d[2]] then
+            did[d[2]] = true
+            local more = #l - 4
+            out[#out + 1] = d[2] .. ": " .. table.concat(l, ", ", 1, math.min(4, #l)) .. (more > 0 and (" and " .. more .. " more") or "")
+        end
+    end
+    return out
+end
+
+local function questAbout(r)
+    local vq, qid = VQ(), r.qid
+    if not vq then return { name = r.name, kind = "Quest", text = {}, spots = {} } end
+    local F, St = vq.Forever, vq.Starts
+    local a = { name = r.name, color = { r = 1, g = 0.82, b = 0 }, text = {}, head = "Where to go", spots = {} }
+    local function add(t, cr, cg, cb)
+        if type(t) == "string" and t ~= "" then a.text[#a.text + 1] = { t, cr or 0.85, cg or 0.85, cb or 0.88 } end
+    end
+    local lv = F and safeCall(F.KnownLevel, F, qid) or 0
+    local info = vq.ForeverQuests and vq.ForeverQuests[qid] or {}
+    local zone = vq.ForeverNames and (vq.ForeverNames[info[2] or 0] or vq.ForeverNames[info[9] or 0])
+    a.kind = "Quest" .. ((type(lv) == "number" and lv > 0) and (" · level " .. lv) or "") .. (zone and (" · " .. zone) or "")
+    add(questState(qid))
+    -- what to do: your log's own words, else what our data knows
+    local inLog = safeCall(C_QuestLog and C_QuestLog.GetLogIndexForQuestID, qid)
+    local said
+    if inLog then
+        for _, o in ipairs(safeCall(C_QuestLog.GetQuestObjectives, qid) or {}) do
+            local t = plain(o.text)
+            if type(t) == "string" and t ~= "" then
+                said = true
+                add("- " .. t, o.finished and 0.5 or 1, o.finished and 0.8 or 1, o.finished and 0.5 or 1)
+            end
+        end
+    end
+    if not said then for _, l in ipairs(questWork(vq, qid)) do add("- " .. l, 1, 1, 1) end end
+    local how = vq.ForeverHow and vq.ForeverHow[qid]
+    if how and how.f then add("Where it comes from: " .. how.f) end
+    local dn = VD() and VD().DungeonOfQuest and safeCall(VD().DungeonOfQuest, VD(), qid)
+    if dn then add("Inside the dungeon: " .. dn, 0.55, 0.8, 1) end
+    local rew = F and F.RewardText and safeCall(F.RewardText, F, qid)
+    if rew then add("Reward: " .. rew, 0.4, 1, 0.4) end
+    local rep = {}
+    for id, n in tostring(info[12] or ""):gmatch("(%d+):(%-?%d+)") do
+        local who = vq.ForeverFactions and vq.ForeverFactions[tonumber(id)]
+        if who and tonumber(n) > 0 and #rep < 3 then rep[#rep + 1] = "+" .. n .. " " .. who end
+    end
+    if #rep > 0 then add("Reputation: " .. table.concat(rep, ", "), 0.55, 0.65, 1) end
+    local steps = F and F.ChainSteps and safeCall(F.ChainSteps, F, qid)
+    if type(steps) == "table" and #steps > 0 then
+        add("First you have to do:", 1, 0.5, 0.25)
+        for i, l in ipairs(steps) do if i <= 4 then add("   " .. l) end end
+        if #steps > 4 then add(("   ...and %d more"):format(#steps - 4)) end
+    end
+    local Wo = vq.Worth
+    local worth = Wo and Wo.Lines and safeCall(Wo.Lines, Wo, qid)
+    for _, l in ipairs(type(worth) == "table" and worth or {}) do add(l) end
+    -- the places: what's next for you on top
+    local done = safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, qid)
+    local ready = inLog and safeCall(C_QuestLog.IsComplete, qid)
+    local function spot(label, who, m, x, y, npc, extra)
+        if not (m and x and y) then return end
+        a.spots[#a.spots + 1] = { name = label .. ": " .. who, sub = Geo.MapName(m), map = m, x = x, y = y,
+            go = function()
+                local t = { name = who, sub = r.name .. " · " .. label:lower(), map = m, x = x, y = y, npc = npc, qname = r.name }
+                for k, v in pairs(extra or {}) do t[k] = v end
+                start(t)
+            end }
+    end
+    local function pick()
+        local s = St and safeCall(St.Get, St, qid)
+        if s then spot("Pick up", safeCall(St.Giver, St, qid) or "quest giver", s.m, s.x, s.y, s.how ~= "object") end
+    end
+    local function work()
+        local first = firstStep(vq, qid)
+        if first and first.map then spot("Do first", first.name or "first step", first.map, first.x, first.y, nil, { stepOf = first.stepOf }) end
+        local o = nearestObjective(vq, qid)
+        local at = not o and dn and VD().EntranceOf and nearestOf(safeCall(VD().EntranceOf, VD(), dn))
+        if o then spot("Do it", o.name or "objective", o.map, o.x, o.y)
+        elseif at then spot("Do it", dn .. " entrance", at[1], at[2], at[3])
+        else
+            local g = inLog and gameSpot(qid)
+            if g then spot("Do it", "quest area", g.map, g.x, g.y)
+            else add("Where to do it isn't in our data yet.", 0.6, 0.6, 0.6) end
+        end
+    end
+    local function turnin()
+        local t = St and safeCall(St.TurninSpot, St, qid)
+        if t then spot("Turn in", safeCall(St.Turnin, St, qid) or "turn-in", t.m, t.x, t.y, true) end
+    end
+    if ready then turnin() elseif inLog then work(); turnin() elseif not done then pick(); work(); turnin() end
+    if #a.spots == 0 then a.head = done and "Nothing left to do here." or "Where it starts isn't in our data yet." end
+    return a
+end
+
+local function creatureAbout(r)
+    local a = { name = r.name, kind = (r.sub and r.sub ~= "") and r.sub or (r.kind == "rare" and "Rare" or "NPC"), text = {},
+                head = "Where to go", spots = {} }
+    if r.kind == "rare" then a.color = { r = 1, g = 0.38, b = 0.38 } end
+    local function add(t, cr, cg, cb) a.text[#a.text + 1] = { t, cr or 0.85, cg or 0.85, cb or 0.88 } end
+    -- what they sell: seen in their shop, else the vendor list (Places.lua: it goes by the NPC's place in the list)
+    local seen
+    for _, s in pairs(VoidGPSDB and VoidGPSDB.stock or {}) do
+        if type(s) == "table" and s.name == r.name and s.map == r.map then
+            local names, total = {}, 0
+            for item in pairs(s.items or {}) do
+                total = total + 1
+                local n = ns.GOODS and ns.GOODS[item] and ns.GOODS[item][1] or safeCall(C_Item.GetItemNameByID, item)
+                if type(n) == "string" and plain(n) then names[#names + 1] = n end
+            end
+            table.sort(names)
+            if #names > 0 then
+                seen = true
+                local n = math.min(6, #names)
+                add("Sells: " .. table.concat(names, ", ", 1, n) .. (total > n and (" and %d more"):format(total - n) or ""))
+            end
+        end
+    end
+    local x4, y4 = math.floor((r.x or 0) * 10000 + 0.5), math.floor((r.y or 0) * 10000 + 0.5)
+    for idx, n in ipairs(not seen and ns.NPCS or {}) do
+        if n[1] == r.name and n[3] == r.map and n[4] == x4 and n[5] == y4 then
+            local names, total = {}, 0
+            for tok in (ns.SELLS and ns.SELLS[idx] or ""):gmatch("[^,]+") do
+                local g = ns.GOODS and ns.GOODS[tonumber(tok:match("^%d+"))]
+                if g then
+                    total = total + 1
+                    if #names < 6 then names[#names + 1] = g[1] end
+                end
+            end
+            if total > 0 then
+                add("Sells: " .. table.concat(names, ", ") .. (total > #names and (" and %d more"):format(total - #names) or ""))
+            end
+            break
+        end
+    end
+    -- quests they start that are still open to you
+    local vq = VQ()
+    if vq and vq.ForeverSeed and vq.Forever and vq.ForeverQuests then
+        local list = {}
+        for qid, s in pairs(vq.ForeverSeed) do
+            local q = type(s) == "table" and s.giver == r.name and vq.ForeverQuests[qid]
+            if q and safeCall(vq.Forever.Eligible, vq.Forever, q)
+                and not safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, qid) then
+                list[#list + 1] = q[1]
+            end
+        end
+        table.sort(list)
+        if #list > 0 then
+            add("Starts: " .. table.concat(list, ", ", 1, math.min(5, #list)) .. (#list > 5 and (" and %d more"):format(#list - 5) or ""), 1, 0.82, 0)
+        end
+    end
+    a.spots[1] = { name = r.name, sub = Geo.MapName(r.map), map = r.map, x = r.x, y = r.y, go = function() go(r) end }
+    return a
+end
+
+function S:About(r)
+    if not r then return nil end
+    if r.item and (r.kind == "item" or r.kind == "reward" or r.kind == "drop") then
+        return itemAbout(r, r.kind == "item" and "Sold by a vendor" or r.kind == "reward" and "Quest reward" or "Boss drop")
+    end
+    if r.kind == "quest" then return questAbout(r) end
+    if r.kind == "npc" or r.kind == "rare" then return creatureAbout(r) end
+    local a = { name = r.name, kind = r.sub, text = {}, head = "Where to go", spots = {} }
+    if r.kind == "zone" then
+        a.kind = "Zone"
+        local ok, lo, hi = pcall(C_Map.GetMapLevels, r.map)
+        if ok and type(lo) == "number" and lo > 0 then a.text[1] = { ("Level %d-%d"):format(lo, hi or lo), 1, 1, 1 } end
+    elseif r.kind == "place" then
+        a.kind = "Place"
+        local who = {}
+        for _, p in ipairs(r.people or {}) do
+            if #who < 10 then who[#who + 1] = p.name .. ((p.sub and p.sub ~= "") and (" (" .. p.sub .. ")") or "") end
+        end
+        if #who > 0 then
+            a.text[1] = { "Here: " .. table.concat(who, ", ") .. (#r.people > #who and (" and %d more"):format(#r.people - #who) or ""), 0.85, 0.85, 0.88 }
+        end
+    elseif r.kind == "raid" then
+        a.kind = "Raid"
+        if not r.map then a.head = "The entrance isn't known yet, so there's no route to it."; return a end
+    end
+    a.spots[1] = { name = r.kind == "node" and "The nearest spot" or r.kind == "raid" and "The entrance" or r.name,
+        sub = r.map and Geo.MapName(r.map) or (r.sub or ""), map = r.map, x = r.x, y = r.y, go = function() go(r) end }
+    return a
+end
+
+----------------------------------------------------------------------
+-- how it looks
+----------------------------------------------------------------------
+local card
+local W = 360
+local function button(parent, w, label, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, 20)
+    b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0, 0.32, 0.45, 1)
+    b.t = b:CreateFontString(nil, "OVERLAY"); b.t:SetFont(FONT, 11, ""); b.t:SetPoint("CENTER"); b.t:SetText(label)
+    b:SetScript("OnEnter", function(s) s.bg:SetColorTexture(0, 0.5, 0.7, 1) end)
+    b:SetScript("OnLeave", function(s) s.bg:SetColorTexture(0, 0.32, 0.45, 1) end)
+    b:SetScript("OnClick", onClick)
+    return b
+end
+
+local function text(parent, size, r, g, b)
+    local t = parent:CreateFontString(nil, "OVERLAY")
+    t:SetFont(FONT, size, ""); t:SetJustifyH("LEFT"); t:SetTextColor(r or 1, g or 1, b or 1)
+    return t
+end
+
+local function build()
+    local f = CreateFrame("Frame", "VoidGPSCard", UIParent)
+    card = f
+    f:SetSize(W, 120)
+    f:SetFrameStrata("DIALOG")
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    f:SetPoint("TOP", UIParent, "TOP", 0, -120)
+    local bg = f:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.04, 0.04, 0.06, 0.97)
+    local edge = f:CreateTexture(nil, "BORDER")
+    edge:SetPoint("TOPLEFT"); edge:SetPoint("BOTTOMLEFT"); edge:SetWidth(2); edge:SetColorTexture(A[1], A[2], A[3], 1)
+    f.icon = CreateFrame("Button", nil, f)
+    f.icon:SetSize(32, 32); f.icon:SetPoint("TOPLEFT", 12, -10)
+    f.icon.t = f.icon:CreateTexture(nil, "ARTWORK"); f.icon.t:SetAllPoints()
+    f.icon:SetScript("OnEnter", function(s)     -- the real tooltip: your other addons' lines and the comparison
+        if not f.item then return end
+        GameTooltip:SetOwner(s, "ANCHOR_LEFT"); GameTooltip:SetItemByID(f.item); GameTooltip:Show()
+    end)
+    f.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.icon:SetScript("OnClick", function()      -- shift-click links it, ctrl-click tries it on
+        local link = f.item and select(2, C_Item.GetItemInfo(f.item))
+        if link and IsModifiedClick and IsModifiedClick() and HandleModifiedItemClick then HandleModifiedItemClick(link) end
+    end)
+    f.title = text(f, 14); f.title:SetWordWrap(false)
+    f.kind = text(f, 10, 0.6, 0.6, 0.66); f.kind:SetWordWrap(false)
+    f.kind:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -3)   -- widths, not a RIGHT anchor: that pins the height too
+    f.head = text(f, 11, A[1], A[2], A[3])
+    f.way = text(f, 10, 0.6, 0.6, 0.66)
+    local x = CreateFrame("Button", nil, f)
+    x:SetSize(18, 18); x:SetPoint("TOPRIGHT", -5, -5)
+    x.t = text(x, 12, 0.6, 0.6, 0.66); x.t:SetPoint("CENTER"); x.t:SetText("x")
+    x:SetScript("OnEnter", function() x.t:SetTextColor(1, 0.4, 0.4) end)
+    x:SetScript("OnLeave", function() x.t:SetTextColor(0.6, 0.6, 0.66) end)
+    x:SetScript("OnClick", function() f:Hide() end)
+    f.lines, f.rights, f.rows = {}, {}, {}
+    f:SetScript("OnHide", function() f.waiting = nil end)
+    -- an item the game was still loading: drawn once more when it arrives (only that one item)
+    f:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+    f:SetScript("OnEvent", function(_, _, id, ok)
+        if not f.waiting or id ~= f.waiting then return end
+        f.waiting = nil
+        if ok and f:IsShown() and f.result then S:ShowCard(f.result, true) end
+    end)
+    if ns.Move then ns.Move(f, { db = function() return VoidGPSDB end, key = "card" }) end
+    if UISpecialFrames then table.insert(UISpecialFrames, "VoidGPSCard") end   -- Esc closes it
+    f:Hide()
+end
+
+local function spotRow(i)
+    local r = card.rows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, card)
+    r.name = text(r, 11); r.name:SetWordWrap(false)
+    r.name:SetPoint("TOPLEFT", 0, -2); r.name:SetWidth(W - 24 - 64)
+    r.sub = text(r, 10, 0.62, 0.62, 0.68)
+    r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2); r.sub:SetWidth(W - 24 - 64)
+    r.b = button(r, 56, "Route", function()
+        local s = r.spot
+        card:Hide()
+        if s and s.go then s.go() end
+    end)
+    r.b:SetPoint("TOPRIGHT", 0, -3)
+    -- a quest's line opens the quest's own card
+    r:SetScript("OnClick", function() if r.spot and r.spot.more then GameTooltip:Hide(); S:ShowCard(r.spot.more) end end)
+    r:SetScript("OnEnter", function()
+        if r.spot and r.spot.more then
+            r.name:SetTextColor(A[1], A[2], A[3])
+            GameTooltip:SetOwner(r, "ANCHOR_TOP"); GameTooltip:SetText("Click: more about this quest", 1, 1, 1); GameTooltip:Show()
+        end
+    end)
+    r:SetScript("OnLeave", function() r.name:SetTextColor(1, 1, 1); GameTooltip:Hide() end)
+    card.rows[i] = r
+    return r
+end
+
+function S:ShowCard(r, again)
+    local a = self:About(r)
+    if not a then return end
+    if not card then build() end
+    local f = card
+    f.result, f.item = r, a.item
+    f.waiting = nil
+    if a.loading and not again and C_Item.RequestLoadItemDataByID then
+        f.waiting = a.item
+        C_Item.RequestLoadItemDataByID(a.item)
+    end
+    f.icon:SetShown(a.item ~= nil)
+    if a.item then f.icon.t:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(a.item) or 134400) end
+    f.title:ClearAllPoints()
+    f.title:SetPoint("TOPLEFT", a.item and 52 or 12, -12)
+    f.title:SetWidth(W - (a.item and 52 or 12) - 28); f.kind:SetWidth(W - (a.item and 52 or 12) - 12)
+    f.title:SetText(a.name or "?")
+    local c = a.color
+    f.title:SetTextColor(c and c.r or 1, c and c.g or 1, c and c.b or 1)
+    f.kind:SetText(a.kind or "")
+    local y = 50
+    for i = 1, math.max(#a.text, #f.lines) do
+        local t = i <= LINES and a.text[i] or nil
+        local l = f.lines[i]
+        if t then
+            if not l then
+                l = text(f, 11); l:SetSpacing(1)
+                f.lines[i] = l
+                f.rights[i] = text(f, 11); f.rights[i]:SetJustifyH("RIGHT")
+            end
+            l:ClearAllPoints()
+            l:SetPoint("TOPLEFT", 12, -y)
+            l:SetWidth(W - 24 - (t[5] and 90 or 0))
+            l:SetText(t[1]); l:SetTextColor(t[2], t[3], t[4]); l:Show()
+            f.rights[i]:ClearAllPoints(); f.rights[i]:SetPoint("TOPRIGHT", -12, -y)
+            f.rights[i]:SetText(t[5] or ""); f.rights[i]:Show()
+            y = y + math.max(12, l:GetStringHeight() or 12) + 3
+        elseif l then
+            l:Hide(); f.rights[i]:Hide()
+        end
+    end
+    y = y + 6
+    f.head:ClearAllPoints(); f.head:SetPoint("TOPLEFT", 12, -y); f.head:SetWidth(W - 24); f.head:SetText(a.head or "")
+    y = y + math.max(12, f.head:GetStringHeight() or 12) + 4
+    for i = 1, math.max(#a.spots, #f.rows) do
+        local s = i <= SPOTS and a.spots[i] or nil
+        if s then
+            local row = spotRow(i)
+            row.spot = s
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 12, -y); row:SetWidth(W - 24)
+            row.name:SetText(s.name .. (s.more and "  |cff00c7ff...|r" or "")); row.name:SetTextColor(1, 1, 1)
+            row.sub:SetText(s.sub or "")
+            row.b:SetShown(s.go ~= nil)
+            local h = 18 + math.max(10, row.sub:GetStringHeight() or 10) + 6
+            row:SetHeight(h); row:Show()
+            y = y + h
+        elseif f.rows[i] then
+            f.rows[i]:Hide()
+        end
+    end
+    -- the trip to the first one, in words
+    local s1
+    for _, s in ipairs(a.spots) do if s.go and s.map then s1 = s break end end
+    local way, cost
+    if s1 and s1.map and s1.x and G.DescribeRoute then
+        local ok, t, sec = pcall(G.DescribeRoute, G, { name = s1.name, map = s1.map, x = s1.x, y = s1.y })
+        if ok then way, cost = t, sec end
+    end
+    if way and type(cost) == "number" then way = way .. (" (about %d min)"):format(math.max(1, math.ceil(cost / 60))) end
+    f.way:ClearAllPoints(); f.way:SetPoint("TOPLEFT", 12, -y - 2); f.way:SetWidth(W - 24)
+    f.way:SetText(way and ((#a.spots > 1 and s1 == a.spots[1] and "To the first: " or "Getting there: ") .. way) or "")
+    if way then y = y + (f.way:GetStringHeight() or 10) + 4 end
+    f:SetHeight(y + 10)
+    f:Show()
+end
+
+-- a result was picked: its card, or straight there for a plain place / a right-click
+function S:Pick(r, now)
+    if not r then return end
+    if now or not r.kind or FAST[r.kind] then go(r) else self:ShowCard(r) end
+end
+end
+
 -- Read-only hooks for the all-in-one VoidHub window (2026-11-24): the hub's GPS page searches with S:Find and
--- starts the same route this box does. Nothing here changes the box.
-S.Hub = { Go = go, MapName = Geo.MapName, Yards = Geo.Yards, MAX = MAX }
+-- opens the same card this box does. Nothing here changes the box.
+S.Hub = { Go = function(r) S:Pick(r) end, MapName = Geo.MapName, Yards = Geo.Yards, MAX = MAX }

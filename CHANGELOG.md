@@ -1,5 +1,13 @@
 # VoidGPS Changelog
 
+## 0.9.0 — 2026-12-19
+
+- **Look before you go.** Clicking a search result now opens a card instead of starting a route: what the item is (its full tooltip), every place it comes from, what a quest asks for, gives and needs first, and what a vendor sells. Each place has its own **Route** button. Right-click a result to go straight there as before.
+- **Dungeon and raid drops are in the search (WoW Forever, with VoidMap):** type the name of a sword a boss drops and see who drops it, how often and where.
+- **Vendors you've met are in the search** by name, with what their shop sells. Items for tokens or reputation show what they cost ("15 Deadwood Tribal Beads, Honored with Barkskin Burrow").
+- **Quests in your log with no spot in our data** use the game's own quest area.
+- **Search bags by size (WoW Forever):** "18 slot bag" or "14+ slot" lists the quests that give one and the vendors that sell one.
+
 ## 0.8.17 — 2026-12-10
 
 - **The way to the raids (WoW Forever):** type a raid's name in the search, or a short form like "ony", "onyxia", "hyjal" or "barrow", or just "raid" for all of them. **Onyxia's Lair** takes you to its entrance in Dustwallow Marsh, by flight path and on foot like any other route, from any continent.
