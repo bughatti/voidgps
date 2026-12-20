@@ -327,6 +327,7 @@ end
 -- target = { name, sub, map, x, y } (x, y 0-1) or { name, unit }
 function Guide:Start(target)
     if active then self:Stop() end
+    if ns.Follow then ns.Follow:Started(target) end   -- a quest's route goes on to its next step; any other ends that
     active = { target = target }
     local ok, why = plan()
     if not ok then
@@ -349,6 +350,7 @@ function Guide:Start(target)
 end
 
 function Guide:Stop(why)
+    if (why == "stopped" or why == "replaced") and ns.Follow then ns.Follow:Ended() end
     if not active then return end
     clearWaypoint()
     active = nil

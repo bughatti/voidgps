@@ -46,14 +46,16 @@ function F.Terms(q)
     return t
 end
 
--- "16+ slot leather bag" -> 16, true, "leather bag" (size, "or more", the rest); nil = no size asked for
+-- "16+ slot leather bag" -> 16, true, "leather bag" (size, "or more", the rest); nil = no size asked for.
+-- Fourth: the rest as typed ("traveler's backpack"), for a search the game does by name.
 function F.Size(q)
     local n, plus, rest = nil, false, {}
     for _, w in ipairs(F.Terms(q)) do
         local a, b = w:match("^(%d+)slot$"), w:match("^min(%d+)slot$")
         if a or b then n, plus = tonumber(a or b), b ~= nil else rest[#rest + 1] = w end
     end
-    return n, plus, table.concat(rest, " ")
+    local raw = n and (" " .. (q or ""):lower() .. " "):gsub("(%W)%d+%s*%+?%s*%-?%s*slots?(%A)", "%1%2", 1):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "") or nil
+    return n, plus, table.concat(rest, " "), raw
 end
 
 local WORN = {
@@ -92,6 +94,10 @@ function F.Slots(id, link)
     if class ~= 1 and class ~= 11 then return nil end
     local t = tipText(id, link)
     local n = t and F.Norm(t):match("(%d+)slot ")
+    if t and not n and type(CONTAINER_SLOTS) == "string" then   -- other languages: the game's own line ("%d Platz %s")
+        local p = CONTAINER_SLOTS:gsub("%%%d?%$?([ds])", "\1%1"):gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("\1d", "(%%d+)"):gsub("\1s", ".")
+        n = t:match(p)
+    end
     return n and tonumber(n) or nil
 end
 
@@ -120,20 +126,34 @@ local function words(id, link, deep)
 end
 
 local cache = { {}, {} }
+local part = { {}, {} }     -- when an answer without the item's quality (game hasn't loaded it) was last worked out
+local PART_LIVE = 10        -- seconds it's good for: a list of thousands asks again on every letter typed
+local nameCache = {}
+local function normName(name)
+    local n = nameCache[name]
+    if not n then n = " " .. F.Norm(name) .. " "; nameCache[name] = n end
+    return n
+end
 -- Does this item fit what was typed? terms = F.Terms(text), raw = the text in lower case.
 -- deep: read its tooltip too (bags, bank, guild bank); leave it off for lists of thousands.
 function F.Match(terms, raw, name, id, link, deep)
     name = (name or ""):lower()
     if raw and raw ~= "" and name:find(raw, 1, true) then return true end
     if not id or #terms == 0 then return false end
-    local c, k = cache[deep and 2 or 1], deep and link or id
-    local text = c[k]
-    if not text then
+    local lvl = deep and 2 or 1
+    local c, p, k = cache[lvl], part[lvl], deep and link or id
+    local text, now = c[k], GetTime and GetTime() or 0
+    if text and p[k] and now - p[k] > PART_LIVE and not deep then
+        -- still not loaded: nothing new to learn, so a list of thousands isn't worked out again
+        local q = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
+        if type(q) ~= "number" then p[k] = now end
+    end
+    if not text or (p[k] and now - p[k] > PART_LIVE) then
         local full
         text, full = words(id, link, deep)
-        if full then c[k] = text end      -- kept once the game has the whole item
+        c[k], p[k] = text, not full and now or nil      -- for good once the game has the whole item
     end
-    local nm = " " .. F.Norm(name) .. " "
+    local nm = normName(name)
     for _, w in ipairs(terms) do
         local whole = w:find("%d") ~= nil  -- "18" isn't "180"
         local find = " " .. w .. (whole and " " or "")

@@ -1,5 +1,10 @@
 # VoidGPS Changelog
 
+## 0.9.1 — 2026-12-20
+
+- **Quest lines, start to finish (WoW Forever, with VoidQuest).** Search a quest, or an item a quest gives, and the route goes to the part of its line you're on, not to the giver of the last one. Its card shows it on top as "Next for you".
+- **The route goes on by itself.** Accept, finish or turn in a quest and the arrow moves to the next step, then to the next quest in the line. The Stop button or any other route ends it.
+
 ## 0.9.0 — 2026-12-19
 
 - **Look before you go.** Clicking a search result now opens a card instead of starting a route: what the item is (its full tooltip), every place it comes from, what a quest asks for, gives and needs first, and what a vendor sells. Each place has its own **Route** button. Right-click a result to go straight there as before.

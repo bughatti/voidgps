@@ -138,22 +138,28 @@ local function buildIndex()
             local sub = "Quest reward · " .. r[3] .. (r[5] > 0 and (" (" .. r[5] .. "+)") or "")
                 .. (r[11] == 1 and " · pick one" or "") .. " · from " .. r[7]
             index[#index + 1] = { kind = "reward", name = r[1], sub = sub, map = r[8], x = r[9] / 10000, y = r[10] / 10000,
-                npc = true, item = r[2], giver = r[7], quest = r[3], lname = r[1]:lower(), lsub = "quest reward" }
+                npc = true, item = r[2], giver = r[7], quest = r[3], rqid = r[4], lname = r[1]:lower(), lsub = "quest reward" }
         end
     end
     -- what dungeon and raid bosses drop (VoidMap's dungeon guide): greens and better, and recipes. The user, 2026-12-19:
     -- someone names a sword you've never heard of: look it up, see who drops it
     local vd = rawget(_G, "VoidDungeon")
+    -- raids WoW Forever hasn't opened yet: still worth looking up, but say so (VoidQuest's QuestBook has the same list)
+    local CLOSED = (select(4, GetBuildInfo()) or 0) < 100000 and { ["Molten Core"] = true, ["Blackwing Lair"] = true, ["Zul'Gurub"] = true,
+        ["Ahn'Qiraj"] = true, ["Ruins of Ahn'Qiraj"] = true, ["Temple of Ahn'Qiraj"] = true, ["Naxxramas"] = true } or {}
+    local function closed(b) return CLOSED[((b.dungeon or ""):gsub("^The ", ""))] and true or false end
     if vd and vd.DropIndex and vd.LootInfo then
         local got, drops = pcall(vd.DropIndex, vd)
         for item, list in pairs(got and type(drops) == "table" and drops or {}) do
             local ok, name, q = pcall(vd.LootInfo, vd, item)
             if ok and type(name) == "string" and #list > 0 and ((q or 0) >= 2 or select(6, C_Item.GetItemInfoInstant(item)) == 9) then
                 local best = list[1]
-                for _, b in ipairs(list) do if (b.pct or 0) > (best.pct or 0) then best = b end end
+                for _, b in ipairs(list) do   -- the best chance, a place you can go to first
+                    if closed(best) and not closed(b) or (closed(best) == closed(b) and (b.pct or 0) > (best.pct or 0)) then best = b end
+                end
                 local at = best.at and best.at[1]
                 index[#index + 1] = { kind = "drop", name = name, item = item, map = at and at[1], x = at and at[2], y = at and at[3],
-                    sub = "Drops from " .. best.boss .. " · " .. best.dungeon .. (#list > 1 and (" (+%d more)"):format(#list - 1) or ""),
+                    sub = "Drops from " .. best.boss .. " · " .. best.dungeon .. (closed(best) and " (raid not open yet)" or "") .. (#list > 1 and (" (+%d more)"):format(#list - 1) or ""),
                     lname = name:lower(), lsub = "boss drop" }
             end
         end
@@ -445,8 +451,22 @@ local function gameSpot(qid)
     end
 end
 
+-- A quest you can't take yet because of an earlier one: the part of its line you're on now (its ID and title), from
+-- VoidQuest's rules. The user, 2026-12-19, 13 quests before the Demon Hide Sack: "gps is not telling me the next
+-- parts" -- it sent them to the giver of the last one. nil when nothing comes first (or you have it / did it).
+local function lineStep(qid)
+    local vq = rawget(_G, "VoidQuest")
+    local F = vq and vq.Forever
+    if not (F and F.FirstStep and qid) or safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, qid)
+        or safeCall(C_QuestLog and C_QuestLog.GetLogIndexForQuestID, qid) then return nil end
+    local q = safeCall(F.FirstStep, F, qid)
+    if type(q) ~= "number" or q == qid then return nil end
+    return q, vq.ForeverQuests and vq.ForeverQuests[q] and vq.ForeverQuests[q][1] or "an earlier quest"
+end
+
 -- { step, name, sub, map, x, y, npc } or { step = "done" } or nil (VoidQuest not loaded / no data)
-local function questTarget(qid)
+local questTarget
+function questTarget(qid)
     local vq = rawget(_G, "VoidQuest")
     if not (vq and qid) then return nil end
     if safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, qid) then
@@ -502,11 +522,21 @@ local function questTarget(qid)
         local ok, a, b = pcall(vq.Forever.Rule, vq.Forever, qid)
         if ok then state, why = a, b end
     end
+    -- an earlier part comes first: the way to that one
+    local q1, title1 = nil, nil
+    if state ~= "never" then q1, title1 = lineStep(qid) end
+    local t1 = q1 and questTarget(q1)
+    if t1 and t1.map and not t1.never then
+        return { step = t1.step, name = t1.name, map = t1.map, x = t1.x, y = t1.y, npc = t1.npc,
+                 stepOf = t1.stepOf, line = q1, lineTitle = title1, later = t1.later,
+                 sub = "Quest · an earlier part first: " .. title1 .. " · " .. (t1.sub or ""):gsub("^Quest · ", "") }
+    end
     if s and s.m and s.x and s.y then
         local how = (inLog and "Quest · in your log, from " or "Quest · take it from ") .. (giver or "its giver")
         if state == "later" and why then how = "Quest · not yet: " .. why .. " · from " .. (giver or "its giver")
         elseif state == "never" and why then how = "Quest · not for you: " .. why end
         return { step = "pick up", name = giver or "quest giver", map = s.m, x = s.x, y = s.y, npc = s.how ~= "object",
+                 never = state == "never" or nil, later = state == "later" and why or nil,
                  sub = how .. " · " .. Geo.MapName(s.m) }
     end
     return { step = "unknown", sub = inLog and "Quest · in your log (no spot known)" or "Quest · where it starts isn't known yet" }
@@ -963,7 +993,7 @@ function S:Find(q)
             if e.item then shownItem[e.item] = true end
             out[#out + 1] = { name = e.name, sub = e.sub, map = e.map, x = e.x, y = e.y, kind = e.kind, npc = e.npc,
                 vendor = e.vendor, giver = e.giver, quest = e.quest, qid = e.qid, target = e.target,
-                item = e.item, people = e.people,
+                item = e.item, people = e.people, rqid = e.rqid,
                 dist = h.d and h.d < 1e7 and h.d or nil }
         end
     end
@@ -975,7 +1005,16 @@ end
 ----------------------------------------------------------------------
 local widgets = {}
 
-local function go(r)
+-- the route to where a quest sends you (questTarget's answer): arrival names the NPC or creature, the subtitle says
+-- which quest and what to do there. goal: the quest you asked for, which the route keeps following (Follow below)
+local function questRoute(qid, name, t)
+    local q = t.lineTitle or name
+    ns.Guide:Start({ name = t.name or q, sub = q .. " · " .. (t.step or "quest"), map = t.map, x = t.x, y = t.y, npc = t.npc,
+                     stepOf = t.stepOf, qname = name, goal = qid })
+end
+
+local go
+function go(r)
     if not r then return end
     if r.kind == "node" and ns.Nodes then
         if not ns.Nodes:Go({ r.name }) then G:Print("No spots known for " .. r.name .. ".") end
@@ -989,9 +1028,7 @@ local function go(r)
         -- where it sends you NOW: you may have taken, finished or turned it in since you typed (Sol)
         local t = questTarget(r.qid) or r.target or {}
         if not t.map then G:Print(r.name .. ": " .. (t.sub or r.sub or "no spot known")); return end
-        -- arrival names the NPC or creature; the subtitle says which quest and what to do there
-        ns.Guide:Start({ name = t.name or r.name, sub = r.name .. " · " .. (t.step or "quest"), map = t.map, x = t.x, y = t.y, npc = t.npc,
-                         stepOf = t.stepOf, qname = r.name })
+        questRoute(r.qid, r.name, t)
         if WorldMapFrame and WorldMapFrame:IsShown() then WorldMapFrame:SetMapID(t.map) end
         return
     end
@@ -1010,8 +1047,14 @@ local function go(r)
         return
     end
     if r.kind == "reward" and r.giver then
+        -- you're on its quest, or on an earlier part of that line: on from where you are
+        local mine = r.rqid and safeCall(C_QuestLog and C_QuestLog.GetLogIndexForQuestID, r.rqid)
+        if rawget(_G, "VoidQuest") and (mine or lineStep(r.rqid)) then
+            go({ kind = "quest", qid = r.rqid, name = r.quest, map = r.map, x = r.x, y = r.y })
+            return
+        end
         -- the way to the quest giver (named for arrival), the item and quest in the subtitle
-        ns.Guide:Start({ name = r.giver, sub = r.quest .. " · reward: " .. r.name, map = r.map, x = r.x, y = r.y, npc = true })
+        ns.Guide:Start({ name = r.giver, sub = r.quest .. " · reward: " .. r.name, map = r.map, x = r.x, y = r.y, npc = true, goal = r.rqid })
         if WorldMapFrame and WorldMapFrame:IsShown() and r.map then WorldMapFrame:SetMapID(r.map) end
         return
     end
@@ -1365,13 +1408,149 @@ stepEv:SetScript("OnEvent", function(_, _, questID)
                 if t and t.map then
                     local qname = a.target.qname or "quest"
                     ns.Guide:Start({ name = t.name or qname, sub = qname .. " · " .. (t.step or "quest"), map = t.map, x = t.x, y = t.y,
-                                     npc = t.npc, qname = qname })
+                                     npc = t.npc, qname = qname, goal = a.target.goal })
                     G:Print(("%s done: now %s."):format(s.name, t.name or "the objective"))
                 end
             end
         end
     end
 end)
+
+----------------------------------------------------------------------
+-- A quest's route goes on by itself (the user, 2026-12-19: "gps is not telling me the next parts ... voidgps should be
+-- designed for that, for all quests"). Picking a quest, or an item a quest gives, makes it the goal. Each time you
+-- accept, finish or turn in a quest, where the goal sends you now is worked out again (questTarget: the part of its
+-- line you're on), and only a new step moves the arrow. Goal turned in: on to the next quest of its line. It ends
+-- with the Stop button, any other route, or after 12 hours without a step; a reload keeps it.
+----------------------------------------------------------------------
+do
+local Follow = {}
+ns.Follow = Follow
+local KEEP = 12 * 3600
+local NEAR = 30              -- yards: you're standing at it already, so say it instead of drawing a route
+
+local function slot()
+    if not VoidGPSDB then return nil end
+    VoidGPSDB.follow = VoidGPSDB.follow or {}
+    return VoidGPSDB.follow, tostring(UnitGUID("player") or "?")
+end
+local function goal()
+    local db, me = slot()
+    local g = db and db[me]
+    if g and time() - (g.t or 0) > KEEP then db[me] = nil; return nil end
+    return g
+end
+local function titleOf(q)
+    local vq = rawget(_G, "VoidQuest")
+    local r = vq and vq.ForeverQuests and vq.ForeverQuests[q]
+    return r and r[1] or "the next quest"
+end
+-- one step, whatever the distance: the part you're on, what to do, and how many of its objectives are finished
+-- (never the nearest mob's name: that changes as you walk)
+local function keyOf(q, t)
+    local on = t.line or q
+    return on .. "|" .. (t.step or "?") .. "|" .. (t.step == "objective" and #finishedFor(on) or 0) .. (t.later and "|later" or "")
+end
+-- the next quest in the line after q that this character can ever do
+local function nextOf(q)
+    local vq = rawget(_G, "VoidQuest")
+    local how, seen = vq and vq.ForeverHow or {}, { [q] = true }
+    local n = how[q] and how[q].n
+    while n and not seen[n] do
+        seen[n] = true
+        if vq.Forever and vq.Forever.ForMe and not safeCall(vq.Forever.ForMe, vq.Forever, n) then return nil end
+        local t = questTarget(n)
+        if not t or t.never then return nil end
+        if t.step ~= "done" then return n, t end
+        n = how[n] and how[n].n              -- did that one already: the one after
+    end
+end
+
+function Follow:Started(target)
+    local db, me = slot()
+    if not db then return end
+    local q = target and target.goal
+    local t = q and questTarget(q)
+    db[me] = t and { qid = q, key = keyOf(q, t), on = t.line or q, step = t.step, t = time() } or nil
+end
+function Follow:Ended()
+    local db, me = slot()
+    if db then db[me] = nil end
+end
+
+local DO = { ["pick up"] = "pick it up from ", ["turn in"] = "turn it in to ", objective = "" }
+local function say(q, t, before)
+    local what = t.map and ((DO[t.step] or "") .. (t.name or "there") .. " in " .. Geo.MapName(t.map)) or "where isn't known yet"
+    G:Print(before .. "|cffffd100" .. (t.lineTitle or titleOf(q)) .. "|r: " .. what .. ".")
+end
+local function near(t)
+    local cont, px, py = Geo.Player()
+    local c, wx, wy = Geo.ToWorld(t.map, t.x, t.y)
+    return c and c == cont and px and Geo.Dist(px, py, wx, wy) < NEAR
+end
+
+function Follow:Check(last)
+    local g = goal()
+    if not g then return end
+    local q = g.qid
+    local t = questTarget(q)
+    if not t then return end
+    local before = "Next: "
+    if t.step == "done" then
+        before = titleOf(q) .. " done. Next in this line: "
+        local n, nt = nextOf(q)
+        if not n then
+            local a = ns.Guide:Active()
+            if a and a.target and a.target.goal == q then ns.Guide:Stop("arrived") end
+            self:Ended()
+            G:Print(titleOf(q) .. " done.")
+            return
+        end
+        q, t = n, nt
+    elseif keyOf(q, t) == g.key then return
+    elseif t.step == "pick up" and g.step ~= "pick up" and (t.line or q) == g.on then
+        -- you had it and it's back at its giver: abandoned, or a repeatable one handed in. Not sent there again
+        if last then
+            ns.Guide:Stop("arrived")
+            self:Ended()
+        end
+        return
+    end
+    if t.later then                          -- a level, a reputation: say so, no arrow to a giver who won't offer it (Sol)
+        ns.Guide:Stop("arrived")
+        self:Started({ goal = q })
+        G:Print(before .. "|cffffd100" .. (t.lineTitle or titleOf(q)) .. "|r, not yet: " .. t.later .. ".")
+        return
+    end
+    if t.map and not near(t) then
+        questRoute(q, titleOf(q), t)         -- (Started keeps the new goal and step)
+    else
+        ns.Guide:Stop("arrived")             -- the old arrow is for a step you've done
+        self:Started({ goal = q })
+    end
+    say(q, t, before)
+end
+
+-- The log and the "done" flag settle a moment after the event: looked at once after it, and once more
+local waiting, more = false, false
+local function soon()
+    if not goal() then return end
+    if waiting then more = true return end
+    waiting, more = true, false
+    C_Timer.After(1, function() Follow:Check() end)
+    C_Timer.After(3, function()
+        waiting = false
+        Follow:Check(not more)
+        if more then soon() end              -- another quest event meanwhile: look again after that one
+    end)
+end
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("QUEST_ACCEPTED")
+ev:RegisterEvent("QUEST_TURNED_IN")
+ev:RegisterEvent("QUEST_REMOVED")
+if ev.RegisterUnitEvent then ev:RegisterUnitEvent("UNIT_QUEST_LOG_CHANGED", "player") end
+ev:SetScript("OnEvent", soon)
+end
 
 ----------------------------------------------------------------------
 -- The card (the user, 2026-12-19: "instead of it immediately starting a route, maybe i search something, i click on it,
@@ -1465,14 +1644,18 @@ local function itemSpots(item, name)
                 local st = questState(r[4])
                 local done = safeCall(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, r[4])
                 local mine = safeCall(C_QuestLog and C_QuestLog.GetLogIndexForQuestID, r[4])
-                out[#out + 1] = { name = "Quest: " .. r[3], map = r[8], x = r[9] / 10000, y = r[10] / 10000,
+                local t = not done and questTarget(r[4])
+                local line = t and t.line and t or nil      -- an earlier part first: Route goes there
+                out[#out + 1] = { name = "Quest: " .. r[3], map = line and line.map or r[8],
+                    x = line and line.x or r[9] / 10000, y = line and line.y or r[10] / 10000,
                     sub = "from " .. r[7] .. ", " .. Geo.MapName(r[8]) .. (r[5] > 0 and (" · level " .. r[5] .. "+") or "")
-                        .. (r[11] == 1 and " · pick one" or "") .. (st and (" · " .. st) or ""),
+                        .. (r[11] == 1 and " · pick one" or "") .. (st and (" · " .. st) or "")
+                        .. (line and (" · Route: to " .. line.name .. ", " .. Geo.MapName(line.map)) or ""),
                     more = VQ() and VQ().ForeverQuests and VQ().ForeverQuests[r[4]] and { kind = "quest", qid = r[4], name = r[3] } or nil,
                     go = not done and function()
                         -- already in your log: what's next for it (the objective, the turn-in), not its giver again
-                        if mine and VQ() then go({ kind = "quest", qid = r[4], name = r[3] }) return end
-                        start({ name = r[7], sub = r[3] .. " · reward: " .. name, map = r[8], x = r[9] / 10000, y = r[10] / 10000, npc = true })
+                        if (mine or line) and VQ() then go({ kind = "quest", qid = r[4], name = r[3] }) return end
+                        start({ name = r[7], sub = r[3] .. " · reward: " .. name, map = r[8], x = r[9] / 10000, y = r[10] / 10000, npc = true, goal = r[4] })
                     end or nil }
             end
         end
@@ -1621,10 +1804,20 @@ local function questAbout(r)
         if not (m and x and y) then return end
         a.spots[#a.spots + 1] = { name = label .. ": " .. who, sub = Geo.MapName(m), map = m, x = x, y = y,
             go = function()
-                local t = { name = who, sub = r.name .. " · " .. label:lower(), map = m, x = x, y = y, npc = npc, qname = r.name }
+                local t = { name = who, sub = r.name .. " · " .. label:lower(), map = m, x = x, y = y, npc = npc, qname = r.name, goal = qid }
                 for k, v in pairs(extra or {}) do t[k] = v end
                 start(t)
             end }
+    end
+    -- an earlier part of its line comes first: that one on top, its name opens its own card
+    local function line()
+        local t = questTarget(qid)
+        if not (t and t.line) then return end
+        local step = { kind = "quest", qid = t.line, name = t.lineTitle }
+        a.spots[#a.spots + 1] = { name = "Next for you: " .. t.lineTitle, map = t.map, x = t.x, y = t.y, more = step,
+            sub = (t.step == "turn in" and "turn in to " or t.step == "pick up" and "pick up from " or "") .. (t.name and (t.name .. ", ") or "")
+                .. Geo.MapName(t.map),
+            go = function() go({ kind = "quest", qid = qid, name = r.name }) end }
     end
     local function pick()
         local s = St and safeCall(St.Get, St, qid)
@@ -1647,7 +1840,7 @@ local function questAbout(r)
         local t = St and safeCall(St.TurninSpot, St, qid)
         if t then spot("Turn in", safeCall(St.Turnin, St, qid) or "turn-in", t.m, t.x, t.y, true) end
     end
-    if ready then turnin() elseif inLog then work(); turnin() elseif not done then pick(); work(); turnin() end
+    if ready then turnin() elseif inLog then work(); turnin() elseif not done then line(); pick(); work(); turnin() end
     if #a.spots == 0 then a.head = done and "Nothing left to do here." or "Where it starts isn't in our data yet." end
     return a
 end
