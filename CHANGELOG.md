@@ -1,5 +1,8 @@
 # VoidGPS Changelog
 
+## 2.0.0 — 2026-12-26
+- **VoidGPS is now part of VoidMap.** The GPS lives in VoidMap from VoidMap 0.5.0 on; updating VoidGPS installs VoidMap through the CurseForge app. Your saved data moves to VoidMap by itself the first time it loads. This version is a small file that only hands your data over; it runs nothing else.
+
 ## 0.9.1 — 2026-12-20
 
 - **Quest lines, start to finish (WoW Forever, with VoidQuest).** Search a quest, or an item a quest gives, and the route goes to the part of its line you're on, not to the giver of the last one. Its card shows it on top as "Next for you".

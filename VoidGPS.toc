@@ -1,32 +1,9 @@
 ## Interface: 120105, 16001
-## Title: |cff00c7ffVoidGPS|r
-## Notes: Type a place, an NPC, a service or a party member: a route that follows walked paths, flight paths and zeppelins, through zones
+## Title: |cff00c7ffVoidGPS|r |cff8c8c9e(moved into VoidMap)|r
+## Notes: The GPS is part of VoidMap now. This small file only keeps your old GPS data (recent searches, errands, costs, rare log) until VoidMap has taken it over.
 ## Author: Vede
-## Version: 0.9.1
+## Version: 2.0.0
 ## SavedVariables: VoidGPSDB
-## SavedVariablesPerCharacter: VoidHubCharDB
 ## IconTexture: Interface\Icons\INV_Misc_Spyglass_03
-## OptionalDeps: VoidMap
 
-VoidMove.lua
-ItemFind.lua
-Core.lua
-Geo.lua
-Places.lua
-Areas.lua
-Skin.lua
-Drops.lua
-Rewards.lua
-Costs.lua
-Nodes.lua
-Recipes.lua
-Router.lua
-Guide.lua
-Errands.lua
-Hunt.lua
-RareAlert.lua
-Draw.lua
-FlightMap.lua
-Search.lua
-VoidHubBundle.lua
-Libs\VoidHub\VoidHub.xml
+Stub.lua
