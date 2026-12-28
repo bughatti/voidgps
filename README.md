@@ -1,4 +1,4 @@
-# VoidGPS - Navigation & Rare Alerts
+# VoidGPS - Route Finder & Travel Directions (merged into VoidMap)
 
 **Works on:** WoW Forever · WoW Midnight
 
